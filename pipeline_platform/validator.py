@@ -1,6 +1,8 @@
 from __future__ import annotations
+from logging import config
+from croniter import croniter
 
-SUPPORTED_SOURCE_TYPES = {"csv"}
+SUPPORTED_SOURCE_TYPES = {"csv","api"}
 SUPPORTED_LOAD_MODES = {"append", "overwrite"}
 REQUIRED_TOP_LEVEL_FIELDS = {
     "pipeline_name",
@@ -46,5 +48,36 @@ def validate_config_dict(config: dict) -> None:
     if not cron_value or not isinstance(cron_value, str):
         raise ConfigValidationError("schedule.cron must be a non-empty string")
 
+    if not croniter.is_valid(cron_value):
+        raise ConfigValidationError(f"Invalid cron expression: {cron_value}")
+    
     if config["source"].get("type") == "csv" and not config["source"].get("path"):
         raise ConfigValidationError("source.path is required when source.type = csv")
+    
+    if config["source"].get("type") == "api" and not config["source"].get("endpoint"):
+        raise ConfigValidationError("source.endpoint is required when source.type = api")
+    
+    incremental_key = config["source"].get("incremental_key")
+    if incremental_key is not None and not isinstance(incremental_key, str):  
+         raise ConfigValidationError("source.incremental_key must be a string if provided")
+    
+    quality_checks = config.get("quality_checks")
+
+    if quality_checks is not None:
+        if not isinstance(quality_checks, dict):
+            raise ConfigValidationError("quality_checks must be a dictionary")
+
+        not_null = quality_checks.get("not_null")
+        if not_null is not None:
+            if not isinstance(not_null, list) or not all(isinstance(col, str) for col in not_null):
+                raise ConfigValidationError("quality_checks.not_null must be a list of column names")
+
+        min_rows = quality_checks.get("min_rows")
+        if min_rows is not None:
+            if not isinstance(min_rows, int) or min_rows < 0:
+                raise ConfigValidationError("quality_checks.min_rows must be a non negative integer")
+
+        unique = quality_checks.get("unique")
+        if unique is not None:
+            if not isinstance(unique, list) or not all(isinstance(col, str) for col in unique):
+                raise ConfigValidationError("quality_checks.unique must be a list of column names")

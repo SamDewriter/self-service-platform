@@ -14,6 +14,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_parser = subparsers.add_parser("run", help="Run a single pipeline config")
     run_parser.add_argument("--config", required=True, help="Path to YAML config")
+    run_parser.add_argument(
+    "--force",
+    action="store_true",
+    help="Bypass schema validation",
+    )
 
     run_all_parser = subparsers.add_parser("run-all", help="Run all pipeline configs in a directory")
     run_all_parser.add_argument("--config-dir", required=True, help="Directory containing YAML configs")
@@ -24,8 +29,86 @@ def build_parser() -> argparse.ArgumentParser:
     show_parser = subparsers.add_parser("show-table", help="Show table contents from DuckDB")
     show_parser.add_argument("--table", required=True, help="Table name to inspect")
 
+    subparsers.add_parser("status", help="Show pipeline status summary")
+    
+
     return parser
 
+def detect_duplicate_destinations(configs: list) -> None:
+    destination_map: dict[str, list[str]] = {}
+
+    for config in configs:
+        destination_key = f"{config.destination.schema}.{config.destination.table}"
+        destination_map.setdefault(destination_key, []).append(config.pipeline_name)
+
+    conflicts = {
+        destination: pipelines
+        for destination, pipelines in destination_map.items()
+        if len(pipelines) > 1
+    }
+
+    if conflicts:
+        lines = ["Duplicate destination tables found:"]
+        for destination, pipelines in conflicts.items():
+            lines.append(f"{destination}: {', '.join(pipelines)}")
+        raise ValueError("\n".join(lines))
+    
+def show_pipeline_status(warehouse: DuckDBWarehouse) -> None:
+    query = """
+        WITH run_stats AS (
+            SELECT
+                pipeline_name,
+                COUNT(*) AS total_runs,
+                SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failure_count
+            FROM metadata_pipeline_runs
+            GROUP BY pipeline_name
+        ),
+        latest_runs AS (
+            SELECT
+                pipeline_name,
+                status AS last_status,
+                error_message AS last_error,
+                run_timestamp AS last_run_time,
+                ROW_NUMBER() OVER (
+                    PARTITION BY pipeline_name
+                    ORDER BY run_timestamp DESC
+                ) AS rn
+            FROM metadata_pipeline_runs
+        )
+        SELECT
+            p.pipeline_name,
+            p.owner,
+            p.schedule,
+            lr.last_run_time,
+            lr.last_status,
+            rs.total_runs,
+            rs.failure_count,
+            lr.last_error
+        FROM metadata_pipelines p
+        LEFT JOIN run_stats rs
+            ON p.pipeline_name = rs.pipeline_name
+        LEFT JOIN latest_runs lr
+            ON p.pipeline_name = lr.pipeline_name
+        AND lr.rn = 1
+        ORDER BY p.pipeline_name
+    """
+
+    df = warehouse.query(query)
+
+    if df.empty:
+        print("No pipeline status available.")
+        return
+
+    for _, row in df.iterrows():
+        print(f"Pipeline: {row['pipeline_name']}")
+        print(f"Owner: {row['owner']}")
+        print(f"Schedule: {row['schedule']}")
+        print(f"Last Run: {row['last_run_time']}")
+        print(f"Last Status: {row['last_status']}")
+        print(f"Total Runs: {row['total_runs']}")
+        print(f"Failure Count: {row['failure_count']}")
+        print(f"Last Error: {row['last_error']}")
+        print("-" * 40)
 
 def main() -> None:
     parser = build_parser()
@@ -35,14 +118,22 @@ def main() -> None:
 
     if args.command == "run":
         config = load_pipeline_config(args.config)
+        config.force = args.force
         executor = PipelineExecutor(warehouse=warehouse)
         executor.execute(config)
         print(f"Pipeline '{config.pipeline_name}' executed successfully.")
 
     elif args.command == "run-all":
         executor = PipelineExecutor(warehouse=warehouse)
-        for config_path in sorted(Path(args.config_dir).glob("*.yaml")):
-            config = load_pipeline_config(str(config_path))
+
+        configs = [
+            load_pipeline_config(str(config_path))
+            for config_path in sorted(Path(args.config_dir).glob("*.yaml"))
+        ]
+
+        detect_duplicate_destinations(configs)
+
+        for config in configs:
             executor.execute(config)
             print(f"Executed: {config.pipeline_name}")
 
@@ -53,6 +144,9 @@ def main() -> None:
 
     elif args.command == "show-table":
         print(warehouse.fetch_table(args.table).to_string(index=False))
+
+    elif args.command == "status":
+        show_pipeline_status(warehouse)
 
 
 if __name__ == "__main__":

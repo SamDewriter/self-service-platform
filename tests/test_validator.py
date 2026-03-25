@@ -17,8 +17,19 @@ def test_validate_accepts_valid_config():
     validate_config_dict(VALID_CONFIG)
 
 
-def test_validate_rejects_unknown_source_type():
-    config = {**VALID_CONFIG, "source": {"type": "api", "endpoint": "http://example.com/orders"}}
+def test_validate_accepts_api_source_type():
+    config = {
+        **VALID_CONFIG,
+        "source": {"type": "api", "endpoint": "http://example.com/orders"}
+    }
+    validate_config_dict(config)  
+
+def test_validate_api_requires_endpoint():
+    config = {
+        **VALID_CONFIG,
+        "source": {"type": "api"}
+    }
+
     with pytest.raises(ConfigValidationError):
         validate_config_dict(config)
 
@@ -49,5 +60,15 @@ def test_validate_rejects_empty_cron():
 
 def test_validate_rejects_csv_source_without_path():
     config = {**VALID_CONFIG, "source": {"type": "csv"}}
+    with pytest.raises(ConfigValidationError):
+        validate_config_dict(config)
+
+def test_validate_accepts_real_cron_expression():
+    config = {**VALID_CONFIG, "schedule": {"cron": "0 */6 * * *"}}
+    validate_config_dict(config)
+
+
+def test_validate_rejects_invalid_cron_expression():
+    config = {**VALID_CONFIG, "schedule": {"cron": "not a cron"}}
     with pytest.raises(ConfigValidationError):
         validate_config_dict(config)

@@ -1,0 +1,12 @@
+pipeline_name: api_orders
+owner: operations_analytics
+source:
+  type: api
+  endpoint: https://jsonplaceholder.typicode.com/users
+destination:
+  schema: raw
+  table: api_orders
+schedule:
+  cron: "0 6 * * *"
+load_mode: overwrite
+transform: {}

@@ -48,34 +48,65 @@ class PipelineRegistry:
     def register_pipeline(self, config: PipelineConfig) -> None:
         source_identifier = config.source.path or config.source.endpoint or "unknown"
         now = datetime.now(timezone.utc).replace(tzinfo=None)
-        self.warehouse.execute(
-            f"""
-            INSERT OR REPLACE INTO metadata_pipelines VALUES (
-                '{config.pipeline_name}',
-                '{config.owner}',
-                '{config.source.type}',
-                '{source_identifier}',
-                '{config.destination.schema}',
-                '{config.destination.table}',
-                '{config.schedule.cron}',
-                '{config.load_mode}',
-                TRUE,
-                COALESCE((SELECT created_at FROM metadata_pipelines WHERE pipeline_name = '{config.pipeline_name}'), TIMESTAMP '{now}'),
-                TIMESTAMP '{now}',
-                COALESCE((SELECT last_run_at FROM metadata_pipelines WHERE pipeline_name = '{config.pipeline_name}'), NULL),
-                COALESCE((SELECT last_status FROM metadata_pipelines WHERE pipeline_name = '{config.pipeline_name}'), NULL)
-            )
+
+        existing = self.warehouse.fetch_one(
             """
+            SELECT created_at, last_run_at, last_status
+            FROM metadata_pipelines
+            WHERE pipeline_name = ?
+            """,
+            [config.pipeline_name],
+        )
+
+        created_at = existing[0] if existing else now
+        last_run_at = existing[1] if existing else None
+        last_status = existing[2] if existing else None
+
+        self.warehouse.execute(
+            """
+            INSERT OR REPLACE INTO metadata_pipelines (
+                pipeline_name,
+                owner,
+                source_type,
+                source_identifier,
+                destination_schema,
+                destination_table,
+                schedule,
+                load_mode,
+                is_active,
+                created_at,
+                updated_at,
+                last_run_at,
+                last_status
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                config.pipeline_name,
+                config.owner,
+                config.source.type,
+                source_identifier,
+                config.destination.schema,
+                config.destination.table,
+                config.schedule.cron,
+                config.load_mode,
+                True,
+                created_at,
+                now,
+                last_run_at,
+                last_status,
+            ],
         )
 
     def update_last_run_status(self, pipeline_name: str, status: str) -> None:
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         self.warehouse.execute(
-            f"""
-            UPDATE metadata_pipelines
-            SET last_run_at = TIMESTAMP '{now}',
-                last_status = '{status}',
-                updated_at = TIMESTAMP '{now}'
-            WHERE pipeline_name = '{pipeline_name}'
             """
+            UPDATE metadata_pipelines
+            SET last_run_at = ?,
+                last_status = ?,
+                updated_at = ?
+            WHERE pipeline_name = ?
+            """,
+            [now, status, now, pipeline_name],
         )

@@ -5,3 +5,4 @@ warehouse.duckdb
 generated_dags/
 .pytest_cache/
 .env
+README.md

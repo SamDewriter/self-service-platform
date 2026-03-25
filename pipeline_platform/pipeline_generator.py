@@ -4,6 +4,7 @@ import time
 import uuid
 from pathlib import Path
 
+from duckdb import df
 import pandas as pd
 
 from pipeline_platform.config_parser import PipelineConfig
@@ -11,8 +12,14 @@ from pipeline_platform.metadata.registry import PipelineRegistry
 from pipeline_platform.metadata.run_logger import RunLogger
 from pipeline_platform.orchestration.dag_template import render_dag_file
 from pipeline_platform.sources.csv_ingestor import CSVIngestor
+from pipeline_platform.sources.api_ingestor import APIIngestor
 from pipeline_platform.warehouse.duckdb_client import DuckDBWarehouse
 
+class DataQualityError(Exception):
+    pass
+
+class SchemaValidationError(Exception):
+    pass
 
 class PipelineExecutor:
     def __init__(self, warehouse: DuckDBWarehouse) -> None:
@@ -20,6 +27,47 @@ class PipelineExecutor:
         self.registry = PipelineRegistry(warehouse)
         self.run_logger = RunLogger(warehouse)
         self.csv_ingestor = CSVIngestor()
+        self.api_ingestor = APIIngestor()
+
+        # create metadata tables
+        self.warehouse.create_metadata_watermarks_table()
+        # create schema table
+        self.warehouse.create_metadata_schemas_table()
+    
+    def _run_quality_checks(self, config: PipelineConfig, df: pd.DataFrame) -> None:
+        checks = config.quality_checks
+        if not checks:
+            return
+
+        if checks.min_rows is not None:
+            skip_min_rows = config.source.incremental_key is not None and df.empty
+
+            if not skip_min_rows and len(df) < checks.min_rows:
+                raise DataQualityError(
+                    f"Quality check failed: expected at least {checks.min_rows} rows, got {len(df)}"
+                )
+
+        if checks.not_null:
+            for column in checks.not_null:
+                if column not in df.columns:
+                    raise DataQualityError(
+                        f"Quality check failed: column '{column}' not found for not_null check"
+                    )
+                if df[column].isna().any():
+                    raise DataQualityError(
+                        f"Quality check failed: column '{column}' contains null values"
+                    )
+
+        if checks.unique:
+            for column in checks.unique:
+                if column not in df.columns:
+                    raise DataQualityError(
+                        f"Quality check failed: column '{column}' not found for unique check"
+                    )
+                if df[column].duplicated().any():
+                    raise DataQualityError(
+                        f"Quality check failed: column '{column}' contains duplicate values"
+                    )
 
     def execute(self, config: PipelineConfig) -> None:
         self.registry.ensure_metadata_tables()
@@ -33,8 +81,33 @@ class PipelineExecutor:
         try:
             dataframe = self._extract(config)
             rows_extracted = len(dataframe)
+
+            self._run_quality_checks(config, dataframe)
+            self._validate_schema(config, dataframe, force=getattr(config, "force", False))
+
             rows_loaded = self._load(config, dataframe)
+
+            incremental_key = config.source.incremental_key
+            if incremental_key and not dataframe.empty:
+                new_max = dataframe[incremental_key].max()
+                self.warehouse.upsert_watermark(
+                    config.pipeline_name,
+                    incremental_key,
+                    str(new_max)
+                )
+
+            if config.transform.sql:
+                self.warehouse.execute_sql_file(config.transform.sql)
+
             duration = round(time.time() - start, 2)
+
+            current_schema = self._dataframe_schema(dataframe)
+            if current_schema:
+                self.warehouse.replace_schema_for_pipeline(
+                    config.pipeline_name,
+                    current_schema,
+                )
+
             self.run_logger.log_run(
                 run_id=run_id,
                 pipeline_name=config.pipeline_name,
@@ -45,8 +118,10 @@ class PipelineExecutor:
                 error_message=None,
             )
             self.registry.update_last_run_status(config.pipeline_name, "SUCCESS")
+
         except Exception as exc:  # noqa: BLE001
             duration = round(time.time() - start, 2)
+
             self.run_logger.log_run(
                 run_id=run_id,
                 pipeline_name=config.pipeline_name,
@@ -61,8 +136,26 @@ class PipelineExecutor:
 
     def _extract(self, config: PipelineConfig) -> pd.DataFrame:
         if config.source.type == "csv":
-            return self.csv_ingestor.read(config.source.path)
-        raise NotImplementedError(f"Unsupported source type: {config.source.type}")
+            df = self.csv_ingestor.read(config.source.path)
+        elif config.source.type == "api":
+            df = self.api_ingestor.read(config.source.endpoint)
+        else:
+            raise NotImplementedError(f"Unsupported source type: {config.source.type}")
+
+        incremental_key = config.source.incremental_key
+
+        if incremental_key:
+            if incremental_key not in df.columns:
+                raise ValueError(
+                    f"Incremental key '{incremental_key}' not found in source data"
+                )
+
+            last_value = self.warehouse.get_watermark(config.pipeline_name)
+
+            if last_value is not None:
+                df = df[df[incremental_key] > last_value]
+
+        return df
 
     def _load(self, config: PipelineConfig, dataframe: pd.DataFrame) -> int:
         table_name = self._physical_table_name(config)
@@ -75,6 +168,44 @@ class PipelineExecutor:
     @staticmethod
     def _physical_table_name(config: PipelineConfig) -> str:
         return f"{config.destination.schema}_{config.destination.table}"
+    
+    def _dataframe_schema(self, df: pd.DataFrame) -> dict[str, str]:
+        return {column: str(dtype) for column, dtype in df.dtypes.items()}
+    
+    def _validate_schema(self, config: PipelineConfig, df: pd.DataFrame, force: bool = False) -> None:
+        if force:
+            return
+
+        incoming_schema = self._dataframe_schema(df)
+        stored_schema = self.warehouse.get_schema_for_pipeline(config.pipeline_name)
+
+        if not stored_schema:
+            return
+
+        if incoming_schema != stored_schema:
+            missing_columns = [col for col in stored_schema if col not in incoming_schema]
+            new_columns = [col for col in incoming_schema if col not in stored_schema]
+            type_changes = [
+                f"{col}: expected {stored_schema[col]}, got {incoming_schema[col]}"
+                for col in incoming_schema
+                if col in stored_schema and incoming_schema[col] != stored_schema[col]
+            ]
+
+            details = []
+            if missing_columns:
+                details.append(f"Missing columns: {', '.join(missing_columns)}")
+            if new_columns:
+                details.append(f"New columns: {', '.join(new_columns)}")
+            if type_changes:
+                details.append("Type changes: " + "; ".join(type_changes))
+
+            message = "Schema validation failed."
+            if details:
+                message += " " + " | ".join(details)
+
+            raise SchemaValidationError(message)
+    
+
 
 
 
