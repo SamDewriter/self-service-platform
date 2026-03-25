@@ -3,9 +3,10 @@ from __future__ import annotations
 import time
 import uuid
 from pathlib import Path
-
 from duckdb import df
 import pandas as pd
+import os
+import requests
 
 from pipeline_platform.config_parser import PipelineConfig
 from pipeline_platform.metadata.registry import PipelineRegistry
@@ -132,6 +133,12 @@ class PipelineExecutor:
                 error_message=str(exc),
             )
             self.registry.update_last_run_status(config.pipeline_name, "FAILED")
+
+            try:
+                self._send_failure_notification(config, run_id, str(exc))
+            except Exception:
+                pass
+            
             raise
 
     def _extract(self, config: PipelineConfig) -> pd.DataFrame:
@@ -204,6 +211,31 @@ class PipelineExecutor:
                 message += " " + " | ".join(details)
 
             raise SchemaValidationError(message)
+        
+    def _send_failure_notification(
+        self,
+        config: PipelineConfig,
+        run_id: str,
+        error_message: str,
+    ) -> None:
+        if not config.notify or not config.notify.on_failure:
+            return
+
+        webhook_url = config.notify.slack_webhook or os.getenv("SLACK_WEBHOOK_URL")
+        if not webhook_url:
+            return
+
+        payload = {
+            "text": (
+                f"Pipeline failure alert\n"
+                f"Pipeline: {config.pipeline_name}\n"
+                f"Run ID: {run_id}\n"
+                f"Error: {error_message}"
+            )
+        }
+
+        response = requests.post(webhook_url, json=payload, timeout=10)
+        response.raise_for_status()
     
 
 

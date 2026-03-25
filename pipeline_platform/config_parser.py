@@ -39,6 +39,11 @@ class QualityChecksConfig:
     unique: list[str] | None = None
 
 @dataclass
+class NotifyConfig:
+    on_failure: bool = False
+    slack_webhook: str | None = None
+
+@dataclass
 class PipelineConfig:
     pipeline_name: str
     owner: str
@@ -49,6 +54,7 @@ class PipelineConfig:
     runtime_parameters: dict[str, Any] = field(default_factory=dict)
     transform: TransformConfig = field(default_factory=TransformConfig)
     quality_checks: QualityChecksConfig | None = None
+    notify: NotifyConfig | None = None
 
 def load_pipeline_config(path: str) -> PipelineConfig:
     config_path = Path(path)
@@ -64,6 +70,9 @@ def load_pipeline_config(path: str) -> PipelineConfig:
         else None
     )
 
+    notify_data = raw.get("notify")
+    notify = NotifyConfig(**notify_data) if notify_data else None
+
     return PipelineConfig(
         pipeline_name=raw["pipeline_name"],
         owner=raw["owner"],
@@ -74,4 +83,5 @@ def load_pipeline_config(path: str) -> PipelineConfig:
         runtime_parameters=raw.get("runtime_parameters", {}),
         transform=TransformConfig(**raw.get("transform", {})),
         quality_checks=quality_checks,
+        notify=notify,
     )

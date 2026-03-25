@@ -1,6 +1,7 @@
-from pipeline_platform.config_parser import PipelineConfig, SourceConfig, DestinationConfig, ScheduleConfig, TransformConfig, QualityChecksConfig
+from pipeline_platform.config_parser import PipelineConfig, SourceConfig, DestinationConfig, ScheduleConfig, TransformConfig, QualityChecksConfig, NotifyConfig
 from pipeline_platform.pipeline_generator import PipelineExecutor, DataQualityError, SchemaValidationError
 from pipeline_platform.warehouse.duckdb_client import DuckDBWarehouse
+from unittest.mock import patch
 import pytest
 
 def test_pipeline_executor_runs_and_logs_success(tmp_path):
@@ -261,3 +262,66 @@ def test_schema_validation_can_be_bypassed_with_force(tmp_path):
 
     config.force = True
     executor.execute(config)
+
+@patch("pipeline_platform.pipeline_generator.requests.post")
+def test_failure_notification_sent_on_pipeline_error(mock_post, tmp_path):
+    mock_post.return_value.raise_for_status.return_value = None
+
+    db_path = tmp_path / "test.duckdb"
+    warehouse = DuckDBWarehouse(db_path=str(db_path))
+    executor = PipelineExecutor(warehouse=warehouse)
+
+    config = PipelineConfig(
+        pipeline_name="notify_pipeline",
+        owner="analytics",
+        source=SourceConfig(type="csv", path=str(tmp_path / "missing.csv")),
+        destination=DestinationConfig(schema="raw", table="orders"),
+        schedule=ScheduleConfig(cron="0 0 * * *"),
+        load_mode="overwrite",
+        runtime_parameters={},
+        transform=TransformConfig(),
+        quality_checks=None,
+        notify=NotifyConfig(
+            on_failure=True,
+            slack_webhook="https://hooks.slack.com/services/test/webhook",
+        ),
+    )
+
+    config.force = False
+
+    with pytest.raises(FileNotFoundError):
+        executor.execute(config)
+
+    mock_post.assert_called_once()
+    args, kwargs = mock_post.call_args
+    assert args[0] == "https://hooks.slack.com/services/test/webhook"
+    assert "Pipeline: notify_pipeline" in kwargs["json"]["text"]
+
+@patch("pipeline_platform.pipeline_generator.requests.post")
+def test_notification_failure_does_not_hide_pipeline_error(mock_post, tmp_path):
+    mock_post.side_effect = Exception("Webhook failed")
+
+    db_path = tmp_path / "test.duckdb"
+    warehouse = DuckDBWarehouse(db_path=str(db_path))
+    executor = PipelineExecutor(warehouse=warehouse)
+
+    config = PipelineConfig(
+        pipeline_name="notify_fail_pipeline",
+        owner="analytics",
+        source=SourceConfig(type="csv", path=str(tmp_path / "missing.csv")),
+        destination=DestinationConfig(schema="raw", table="orders"),
+        schedule=ScheduleConfig(cron="0 0 * * *"),
+        load_mode="overwrite",
+        runtime_parameters={},
+        transform=TransformConfig(),
+        quality_checks=None,
+        notify=NotifyConfig(
+            on_failure=True,
+            slack_webhook="https://hooks.slack.com/services/test/webhook",
+        ),
+    )
+
+    config.force = False
+
+    with pytest.raises(FileNotFoundError):
+        executor.execute(config)

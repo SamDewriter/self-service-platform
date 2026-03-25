@@ -44,6 +44,7 @@ def validate_config_dict(config: dict) -> None:
     if not config["destination"].get("schema"):
         raise ConfigValidationError("destination.schema is required")
 
+
     cron_value = config["schedule"].get("cron")
     if not cron_value or not isinstance(cron_value, str):
         raise ConfigValidationError("schedule.cron must be a non-empty string")
@@ -61,8 +62,8 @@ def validate_config_dict(config: dict) -> None:
     if incremental_key is not None and not isinstance(incremental_key, str):  
          raise ConfigValidationError("source.incremental_key must be a string if provided")
     
-    quality_checks = config.get("quality_checks")
 
+    quality_checks = config.get("quality_checks")
     if quality_checks is not None:
         if not isinstance(quality_checks, dict):
             raise ConfigValidationError("quality_checks must be a dictionary")
@@ -81,3 +82,17 @@ def validate_config_dict(config: dict) -> None:
         if unique is not None:
             if not isinstance(unique, list) or not all(isinstance(col, str) for col in unique):
                 raise ConfigValidationError("quality_checks.unique must be a list of column names")
+      
+            
+    notify = config.get("notify")
+    if notify is not None:
+        if not isinstance(notify, dict):
+            raise ConfigValidationError("notify must be a dictionary")
+
+        on_failure = notify.get("on_failure")
+        if on_failure is not None and not isinstance(on_failure, bool):
+            raise ConfigValidationError("notify.on_failure must be a boolean")
+
+        slack_webhook = notify.get("slack_webhook")
+        if slack_webhook is not None and not isinstance(slack_webhook, str):
+            raise ConfigValidationError("notify.slack_webhook must be a string")
