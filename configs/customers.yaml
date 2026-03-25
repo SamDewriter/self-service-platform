@@ -12,3 +12,5 @@ load_mode: append
 runtime_parameters:
   batch_size: 1000
 transform: {}
+quality_checks:
+  min_rows: 1

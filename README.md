@@ -1,139 +1,252 @@
-# Self-Service Data Pipeline Platform
+# 🚀 Self-Service Data Pipeline Platform
 
-A metadata-driven pipeline platform for students to extend.
+> A production-style, config-driven data engineering platform for building, validating, and orchestrating pipelines using DuckDB and Apache Airflow.
 
-## What this starter does
-- Defines pipelines with YAML config files
-- Validates config on load
-- Ingests CSV sources into a local DuckDB warehouse
-- Supports `append` and `overwrite` load modes
-- Tracks pipeline metadata and per-run history
-- Generates Airflow DAG stubs from config
+---
 
-## Setup
+## 📸 Preview
+
+### Airflow DAGs
+![Airflow DAGs](./docs/airflow-dags.png)
+
+### Pipeline Graph
+![Pipeline Graph](./docs/airflow-graph.png)
+
+---
+
+## ⚡ Key Highlights
+
+- ⚙️ Config-driven pipelines (YAML)
+- 🔄 Incremental loading with watermark tracking
+- 🧪 Built-in data quality validation
+- 📊 Metadata tracking & observability
+- 🐳 Fully dockerized Airflow orchestration
+- 🧱 Modular and scalable architecture
+
+---
+
+## 🏗️ Architecture
+            +----------------------+
+            |   YAML Configs       |
+            +----------+-----------+
+                       |
+                       v
+            +----------------------+
+            |  Pipeline Executor   |
+            +----------+-----------+
+                       |
+    -----------------------------------------
+    |                |                      |
+    v                v                      v
+     CSV/API Ingest Transform (SQL) Quality Checks
+    |                |                      |
+    -----------------------------------------
+                    |
+                    v
+            +----------------------+
+            | DuckDB Warehouse |
+            +----------------------+
+            |
+            v
+            +----------------------+
+            | Metadata Logging |
+            +----------------------+
+            |
+            v
+            +----------------------+
+            | Airflow DAGs |
+            +----------------------+
+
+---
+
+## 🗂️ Project Structure
+configs/ # Pipeline configs (YAML)
+data_sources/ # Raw data inputs
+generated_dags/ # Auto-generated DAGs
+
+pipeline_platform/
+sources/ # Ingestion (CSV, API)
+warehouse/ # DuckDB client
+metadata/ # Registry & logging
+orchestration/ # DAG generation
+validator.py # Config validation
+config_parser.py # YAML parsing
+pipeline_generator.py # Execution engine
+
+tests/ # Unit tests (pytest)
+
+main.py # CLI entry point
+docker-compose.yml # Airflow setup
+Dockerfile.airflow # Airflow image
+
+---
+
+## ⚙️ Features
+
+### 🔹 Pipeline Execution
+- Run pipelines via CLI
+- Supports CSV & API ingestion
+- Incremental processing via watermark
+
+---
+
+### 🔹 Data Quality Checks
+- Minimum row validation
+- Not-null enforcement
+- Uniqueness constraints
+- Pipeline fails automatically on violation
+
+---
+
+### 🔹 Metadata Tracking
+- Pipeline registry
+- Run history logging
+- Execution metrics
+- Error tracking
+
+---
+
+### 🔹 Transformation Layer
+- SQL-based transformations
+- Executed post-ingestion
+
+---
+
+### 🔹 Airflow Orchestration
+- DAGs generated automatically
+- Task-based workflow:
+
+ingest → transform → quality_check
+
+
+---
+
+## 🚀 Getting Started
+
+### 1. Clone repository
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-```
+git clone https://github.com/your-username/self-service-data-platform.git
+cd self-service-data-platform
 
-## Run a pipeline
+2. Setup environment
+    python -m venv .venv
+    source .venv/bin/activate   # Windows: .venv\Scripts\activate
+    pip install -r requirements.txt
 
-```bash
-python main.py run --config configs/customers.yaml
-python main.py run --config configs/sales_orders.yaml
-```
+3. Run pipeline
+   python main.py run --config configs/customers.yaml
 
-Run all pipelines in a directory:
-```bash
-python main.py run-all --config-dir configs
-```
+4. Run all pipelines
+   python main.py run --config configs/customers.yaml
 
-## Inspect the warehouse
+5. Inspect metadata
+   python main.py show-table --table metadata_pipeline_runs
 
-```bash
-python main.py show-table --table raw_customers
-python main.py show-table --table raw_sales_orders
-python main.py show-table --table metadata_pipelines
-python main.py show-table --table metadata_pipeline_runs
-```
+🧾 Example Pipeline Config
+    pipeline_name: customers
+    owner: analytics_team
 
-## Generate a DAG stub
+    source:
+    type: csv
+    path: data_sources/customers.csv
 
-```bash
-python main.py generate-dag --config configs/sales_orders.yaml
-```
+    destination:
+    schema: raw
+    table: customers
 
-## Run tests
+    schedule:
+    cron: "0 */6 * * *"
 
-```bash
-pytest
-```
+    load_mode: append
 
-## Makefile shortcuts
+    quality_checks:
+    min_rows: 1
+    not_null: ["id"]
+    unique: ["id"]
 
-```bash
-make install          # create .venv and install dependencies
+🐳 Airflow Setup
+Start services
+   docker compose up --build -d
 
-make run-customers    # run the customers pipeline
-make run-sales        # run the sales_orders pipeline
-make run-all          # run all pipelines
+Access UI
+   http://localhost:8080
+   
+   Login:
+     username: admin
+     password: admin
 
-make dag              # generate DAG stub for sales_orders
-make dags             # generate DAG stubs for all configs
+Generate DAG
+  python main.py generate-dag --config configs/customers.yaml
 
-make show-customers   # show raw_customers table
-make show-sales       # show raw_sales_orders table
-make show-registry    # show pipeline registry
-make show-runs        # show run history
+📊 Metadata Tables
+metadata_pipelines
 
-make test             # run tests
-make clean            # delete warehouse.duckdb (fresh start)
-```
+Tracks:
 
-## Airflow (Docker)
+    pipeline configuration
+    schedule
+    last run status
+    metadata_pipeline_runs
 
-```bash
-cp .env.example .env  # fill in AIRFLOW_UID and FERNET_KEY (see Task 13)
+Tracks:
 
-make airflow-init     # initialise the Airflow DB and create admin user
-make airflow-up       # start webserver + scheduler (http://localhost:8080)
-make airflow-down     # stop containers (keep volumes)
-make airflow-reset    # stop containers and delete all volumes (full reset)
-```
+    execution history
+    success/failure
+    rows processed
+    execution time
+    errors
 
-## Project structure
+🧪 Testing
 
-```
-self_service_pipeline_platform/
-├── configs/                  # YAML pipeline definitions
-├── data_sources/             # Sample CSV source files
-├── pipeline_platform/
-│   ├── config_parser.py      # YAML -> dataclass models
-│   ├── validator.py          # Config validation rules
-│   ├── pipeline_generator.py # Execution engine + DAG generation
-│   ├── sources/
-│   │   └── csv_ingestor.py   # CSV -> DataFrame
-│   ├── warehouse/
-│   │   └── duckdb_client.py  # DuckDB persistence
-│   ├── metadata/
-│   │   ├── registry.py       # Pipeline registration
-│   │   └── run_logger.py     # Run history logging
-│   └── orchestration/
-│       └── dag_template.py   # Airflow DAG stub template
-├── transformations/          # SQL transformation files (not yet wired up)
-├── tests/
-│   └── test_validator.py
-├── main.py
-├── requirements.txt
-└── Makefile
-```
+    Run all tests:
 
-## What students should add
+        pytest
 
-This starter is intentionally incomplete. Suggested extensions:
+✔ Covers:
 
-### Tier 1 — Stubs already exist
-1. **Wire up SQL transformations** — `TransformConfig.sql` field and SQL files in `transformations/` exist; connect them to the executor
-2. **Add API source support** — `SourceConfig.endpoint` field exists; add an `APIIngestor` and register it in `_extract()`
-3. **Fix cron validation** — `validator.py` only checks for a non-empty string; use a real cron parser (e.g. `croniter`)
-4. **Expand the test suite** — add fixtures and coverage for the executor, registry, and run logger
+    Config validation
+    Ingestion
+    Execution
+    Metadata tracking
 
-### Tier 2 — Design required
-5. **Incremental loading** — add `incremental_key` to config; filter source on extract, store watermark in metadata
-6. **Schema validation** — detect column drift between pipeline runs
-7. **Data quality checks** — add a `quality_checks` section to YAML config (e.g. `not_null`, `min_rows`)
-8. **Duplicate pipeline detection** — warn when two configs target the same destination table
+⚠️ Common Issues
+    Docker not recognized
+    Install Docker Desktop and restart terminal.
 
-### Tier 3 — Open-ended
-9. **CLI status command** — `python main.py status` showing a summary of recent runs
-10. **Failure notifications** — add Slack/email hooks on pipeline failure
-11. **Parameterized queries** — replace f-string SQL in registry/run_logger with parameterized queries
-12. **Config versioning** — track config changes in a `metadata_config_history` table
-13. **Airflow scheduling with Docker** — generate real DAGs and run them via the included Docker Compose setup
+Airflow restarting loop
+    Fix multi-line command in docker-compose.
 
-## Notes
-- The warehouse is DuckDB — no database server needed.
-- The DAG generator writes Python files to `generated_dags/` as a scaffold for Airflow.
-- Run `make clean` to reset the warehouse and start fresh.
+DuckDB timestamp error
+    Use:
+       CURRENT_TIMESTAMP
+    (not with brackets)
+
+Quality check failure
+    Means your dataset failed validation (e.g. empty data).
+
+📈 What This Project Demonstrates
+        End-to-end ETL pipeline design
+        Config-driven architecture
+        Data validation strategies
+        Metadata & observability systems
+        Workflow orchestration with Airflow
+        Docker-based deployment
+
+🔮 Future Improvements
+        Alerting (Slack / Email)
+        Web UI dashboard
+        More connectors (S3, databases)
+        Retry & failure handling
+        Partitioned data pipelines
+
+👨‍💻 Author
+
+        Built as a real-world data engineering project to simulate production systems.
+
+⭐ Final Thought
+    This project reflects how modern data platforms are built:
+        Config-driven pipelines
+        Validation-first approach
+        Strong metadata tracking
+        Scalable orchestration
