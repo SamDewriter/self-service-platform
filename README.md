@@ -138,7 +138,7 @@ cd self-service-data-platform
    python main.py run --config configs/customers.yaml
 
 4. Run all pipelines
-   python main.py run --config configs/customers.yaml
+   python main.py run-all --config-dir configs
 
 5. Inspect metadata
    python main.py show-table --table metadata_pipeline_runs
