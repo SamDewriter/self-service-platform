@@ -71,3 +71,43 @@ def test_register_pipeline_allows_single_quote_in_name(tmp_path):
 
     df = warehouse.fetch_table("metadata_pipelines")
     assert df.iloc[0]["pipeline_name"] == "o'reilly_pipeline"
+
+def test_config_history_logs_changes(tmp_path):
+    db_path = tmp_path / "test.duckdb"
+    warehouse = DuckDBWarehouse(db_path=str(db_path))
+    registry = PipelineRegistry(warehouse)
+    registry.ensure_metadata_tables()
+
+    config1 = PipelineConfig(
+        pipeline_name="history_pipeline",
+        owner="analytics",
+        source=SourceConfig(type="csv", path="customers.csv"),
+        destination=DestinationConfig(schema="raw", table="customers"),
+        schedule=ScheduleConfig(cron="0 0 * * *"),
+        load_mode="overwrite",
+        runtime_parameters={},
+        transform=TransformConfig(),
+        quality_checks=None,
+        notify=None,
+    )
+
+    config2 = PipelineConfig(
+        pipeline_name="history_pipeline",
+        owner="analytics_team",
+        source=SourceConfig(type="csv", path="customers.csv"),
+        destination=DestinationConfig(schema="raw", table="customers"),
+        schedule=ScheduleConfig(cron="0 6 * * *"),
+        load_mode="overwrite",
+        runtime_parameters={},
+        transform=TransformConfig(),
+        quality_checks=None,
+        notify=None,
+    )
+
+    registry.register_pipeline(config1)
+    registry.register_pipeline(config2)
+
+    history_df = registry.get_config_history("history_pipeline")
+
+    assert not history_df.empty
+    assert "owner" in history_df["field_changed"].values or "schedule" in history_df["field_changed"].values

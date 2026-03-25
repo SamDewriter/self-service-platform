@@ -44,9 +44,11 @@ class DuckDBWarehouse:
         with self._connect() as conn:
             return conn.execute(f"SELECT * FROM {table_name}").fetchdf()
         
-    def query(self, sql: str):
+    def query(self, sql: str, params: list | tuple | None = None):
         with self._connect() as conn:
-            return conn.execute(sql).df()
+            if params is None:
+                return conn.execute(sql).df()
+            return conn.execute(sql, params).df()
         
     def execute_sql_file(self, path: str) -> None:
         sql_path = Path(path)

@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from pipeline_platform.config_parser import load_pipeline_config
+from pipeline_platform.metadata.registry import PipelineRegistry
 from pipeline_platform.pipeline_generator import PipelineExecutor, generate_dag_file
 from pipeline_platform.warehouse.duckdb_client import DuckDBWarehouse
 
@@ -31,7 +32,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("status", help="Show pipeline status summary")
     
-
+    history_parser = subparsers.add_parser(
+        "config-history",
+        help="Show config change history for a pipeline",
+    )
+    history_parser.add_argument("--pipeline", required=True, help="Pipeline name")
+    
     return parser
 
 def detect_duplicate_destinations(configs: list) -> None:
@@ -110,6 +116,18 @@ def show_pipeline_status(warehouse: DuckDBWarehouse) -> None:
         print(f"Last Error: {row['last_error']}")
         print("-" * 40)
 
+def show_config_history(warehouse: DuckDBWarehouse, pipeline_name: str) -> None:
+    registry = PipelineRegistry(warehouse)
+    registry.ensure_metadata_tables()
+
+    df = registry.get_config_history(pipeline_name)
+
+    if df.empty:
+        print(f"No config history found for pipeline '{pipeline_name}'.")
+        return
+
+    print(df.to_string(index=False))
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
@@ -147,6 +165,9 @@ def main() -> None:
 
     elif args.command == "status":
         show_pipeline_status(warehouse)
+
+    elif args.command == "config-history":
+        show_config_history(warehouse, args.pipeline)
 
 
 if __name__ == "__main__":
